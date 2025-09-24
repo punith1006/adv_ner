@@ -1,0 +1,5 @@
+#Omit env variables
+.env
+
+#reduntant or test files
+smart_profileval_extrctr_bckup.py
