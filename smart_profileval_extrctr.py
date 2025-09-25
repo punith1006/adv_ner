@@ -209,6 +209,174 @@ class ComprehensiveConfidenceScorer:
             confidence = min(confidence * 1.05, 0.95)
         return round(confidence, 3)
 
+class DeterministicExtractor:
+        def __init__(self):
+            """Initialize deterministic extraction patterns"""
+            self.deterministic_patterns = {
+                # Age patterns - highly deterministic
+                'age_extraction': [
+                    (r'\b(?:age[d]?\s*:?\s*)?(\d{1,2})\s*(?:years?\s*old|yrs?\s*old|years?|yrs?)\b', 'age'),
+                    (r'\b(?:I\'?m|am)\s*(\d{1,2})\b', 'age'),
+                    (r'\bage\s*:?\s*(\d{1,2})\b', 'age'),
+                    (r'\b(\d{1,2})\s*to\s*(\d{1,2})\s*(?:years?|yrs?)\b', 'age_range'),
+                    (r'\bbetween\s*(\d{1,2})\s*(?:and|-|to)\s*(\d{1,2})\b', 'age_range'),
+                    (r'\blooking\s*for.*?(\d{1,2})\s*(?:to|-)\s*(\d{1,2})\s*(?:years?|yrs?)', 'partner_age_range'),
+                ],
+                
+                # Height patterns
+                'height_extraction': [
+                    (r'\b(\d)\s*[\'\']\s*(\d{1,2})\s*[""]\b', 'height_ft_in'),
+                    (r'\b(\d)\s*(?:feet|ft)\s*(\d{1,2})\s*(?:inches?|in)\b', 'height_ft_in'),
+                    (r'\b(\d{2,3})\s*cm\b', 'height_cm'),
+                    (r'\bheight\s*:?\s*(\d)\s*[\'\']\s*(\d{1,2})\b', 'height_ft_in'),
+                    (r'\b(\d\'?\d+\"?)\s*(?:to|-)\s*(\d\'?\d+\"?)', 'height_range'),
+                ],
+                
+                # Weight patterns
+                'weight_extraction': [
+                    (r'\b(\d{2,3})\s*kg\b', 'weight'),
+                    (r'\bweight\s*:?\s*(\d{2,3})\s*kg', 'weight'),
+                ],
+                
+                # Location patterns
+                'location_extraction': [
+                    (r'\bfrom\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)', 'location'),
+                    (r'\bliving\s+in\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)', 'location'),
+                    (r'\bbased\s+in\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)', 'location'),
+                ],
+                
+                # Religion patterns
+                'religion_extraction': [
+                    (r'\b(Hindu|Muslim|Christian|Sikh|Jain|Buddhist|Parsi)\b', 'religion'),
+                ],
+                
+                # Diet patterns
+                'diet_extraction': [
+                    (r'\b(vegetarian|veg|pure\s*veg)\b', 'diet_veg'),
+                    (r'\b(non-vegetarian|non\s*veg|non-veg|meat\s*eater)\b', 'diet_nonveg'),
+                    (r'\b(vegan)\b', 'diet_vegan'),
+                ],
+                
+                # Income patterns
+                'income_extraction': [
+                    (r'\b(\d+)\s*(?:to|-)\s*(\d+)\s*LPA\b', 'income_range_lpa'),
+                    (r'\b(\d+)\s*LPA\b', 'income_lpa'),
+                    (r'\b(\d+)\s*(?:to|-)\s*(\d+)\s*(?:lakhs?|lacs?)\b', 'income_range_lakhs'),
+                    (r'\b(\d+)\s*(?:lakhs?|lacs?)\b', 'income_lakhs'),
+                ],
+                
+                # Habits patterns
+                'habits_extraction': [
+                    (r'\b(non-smoker|doesn\'t\s*smoke|no\s*smoking)\b', 'smoking_no'),
+                    (r'\b(smoker|smokes)\b', 'smoking_yes'),
+                    (r'\b(non-drinker|doesn\'t\s*drink|no\s*drinking|teetotaler)\b', 'drinking_no'),
+                    (r'\b(social\s*drinker|drinks\s*socially)\b', 'drinking_social'),
+                    (r'\b(drinker|drinks)\b', 'drinking_yes'),
+                ],
+                
+                # Family type patterns
+                'family_extraction': [
+                    (r'\b(joint\s*family)\b', 'family_joint'),
+                    (r'\b(nuclear\s*family)\b', 'family_nuclear'),
+                ],
+            }
+            
+            # Canonical value mappings for consistency
+            self.value_normalizations = {
+                'religion': {
+                    'hindu': 'Hindu', 'muslim': 'Muslim', 'christian': 'Christian',
+                    'sikh': 'Sikh', 'jain': 'Jain', 'buddhist': 'Buddhist'
+                },
+                'diet': {
+                    'vegetarian': 'Vegetarian', 'veg': 'Vegetarian', 'pure veg': 'Vegetarian',
+                    'non-vegetarian': 'Non-Vegetarian', 'non veg': 'Non-Vegetarian',
+                    'vegan': 'Vegan'
+                },
+                'habits': {
+                    'smoking_no': 'No', 'smoking_yes': 'Yes',
+                    'drinking_no': 'No', 'drinking_social': 'Socially', 'drinking_yes': 'Yes'
+                }
+            }
+
+        def extract_deterministic_entities(self, text: str) -> Dict[str, ExtractedEntity]:
+            """Extract entities using deterministic rule-based patterns"""
+            results = {}
+            text_lower = text.lower()
+            
+            for pattern_group, patterns in self.deterministic_patterns.items():
+                for pattern, extraction_type in patterns:
+                    matches = re.finditer(pattern, text, re.IGNORECASE)
+                    
+                    for match in matches:
+                        if extraction_type == 'age':
+                            age = int(match.group(1))
+                            if 18 <= age <= 100:
+                                # Check context to determine if it's user age or partner preference
+                                context = text_lower[max(0, match.start()-30):match.end()+30]
+                                if any(word in context for word in ['looking for', 'want', 'prefer', 'seeking']):
+                                    results['minAge'] = ExtractedEntity(str(age), 0.95, 'deterministic')
+                                    results['maxAge'] = ExtractedEntity(str(age), 0.95, 'deterministic')
+                        
+                        elif extraction_type == 'age_range' or extraction_type == 'partner_age_range':
+                            age1, age2 = int(match.group(1)), int(match.group(2))
+                            if 18 <= age1 <= 100 and 18 <= age2 <= 100 and age1 <= age2:
+                                results['minAge'] = ExtractedEntity(str(age1), 0.95, 'deterministic')
+                                results['maxAge'] = ExtractedEntity(str(age2), 0.95, 'deterministic')
+                        
+                        elif extraction_type == 'height_ft_in':
+                            feet, inches = int(match.group(1)), int(match.group(2))
+                            if 3 <= feet <= 7 and 0 <= inches < 12:
+                                height_val = f"{feet}'{inches}\""
+                                results['minHeight'] = ExtractedEntity(height_val, 0.95, 'deterministic')
+                                results['maxHeight'] = ExtractedEntity(height_val, 0.95, 'deterministic')
+                        
+                        elif extraction_type == 'height_cm':
+                            height_cm = int(match.group(1))
+                            if 100 <= height_cm <= 250:
+                                results['minHeight'] = ExtractedEntity(f"{height_cm}cm", 0.95, 'deterministic')
+                                results['maxHeight'] = ExtractedEntity(f"{height_cm}cm", 0.95, 'deterministic')
+                        
+                        elif extraction_type == 'weight':
+                            weight = int(match.group(1))
+                            if 30 <= weight <= 200:
+                                results['minWeight'] = ExtractedEntity(f"{weight} kg", 0.95, 'deterministic')
+                                results['maxWeight'] = ExtractedEntity(f"{weight} kg", 0.95, 'deterministic')
+                        
+                        elif extraction_type == 'location':
+                            location = match.group(1).title()
+                            results['city'] = ExtractedEntity(location, 0.9, 'deterministic')
+                        
+                        elif extraction_type == 'religion':
+                            religion = match.group(1)
+                            results['religion'] = ExtractedEntity(religion, 0.95, 'deterministic')
+                        
+                        elif extraction_type in ['diet_veg', 'diet_nonveg', 'diet_vegan']:
+                            diet_type = extraction_type.split('_')[1]
+                            diet_normalized = self.value_normalizations['diet'].get(match.group(1).lower(), 
+                                                                                'Vegetarian' if 'veg' in diet_type else 'Vegan')
+                            results['dietPreferences'] = ExtractedEntity(diet_normalized, 0.95, 'deterministic')
+                        
+                        elif extraction_type in ['income_range_lpa', 'income_lpa', 'income_range_lakhs', 'income_lakhs']:
+                            if 'range' in extraction_type:
+                                income_val = f"{match.group(1)}-{match.group(2)} {'LPA' if 'lpa' in extraction_type else 'Lakhs'}"
+                            else:
+                                income_val = f"{match.group(1)} {'LPA' if 'lpa' in extraction_type else 'Lakhs'}"
+                            results['incomeRange'] = ExtractedEntity(income_val, 0.9, 'deterministic')
+                        
+                        elif extraction_type in ['smoking_no', 'smoking_yes', 'drinking_no', 'drinking_social', 'drinking_yes']:
+                            if 'smoking' in extraction_type:
+                                results['smokingHabits'] = ExtractedEntity(
+                                    self.value_normalizations['habits'][extraction_type], 0.95, 'deterministic')
+                            else:
+                                results['drinkingHabits'] = ExtractedEntity(
+                                    self.value_normalizations['habits'][extraction_type], 0.95, 'deterministic')
+                        
+                        elif extraction_type in ['family_joint', 'family_nuclear']:
+                            family_type = 'Joint Family' if 'joint' in extraction_type else 'Nuclear Family'
+                            results['familyType'] = ExtractedEntity(family_type, 0.95, 'deterministic')
+            
+            return results
+
 class MatrimonyProfileExtractor:
     def __init__(self, openai_api_key: str = None):
         """Initialize the extractor with all required models and patterns"""
@@ -456,128 +624,218 @@ class MatrimonyProfileExtractor:
         return cleaned
 
     async def extract_llm_entities(self, text: str) -> Dict[str, ExtractedEntity]:
-        """Extract entities using OpenAI GPT with improved error handling"""
+        """Extract entities using constrained LLM approach with deterministic preprocessing"""
         if not self.openai_client:
             logger.warning("OpenAI client not initialized. Skipping LLM extraction.")
             return {}
         
         try:
-            # Updated prompt with better JSON formatting instructions
-            prompt = f"""
-You are an expert matrimonial profile analyzer. Extract information and preferences from the following text into structured JSON.
+            # First, extract what we can deterministically
+            deterministic_extractor = DeterministicExtractor()
+            deterministic_results = deterministic_extractor.extract_deterministic_entities(text)
+            
+            # Create a focused prompt only for non-deterministic extractions
+            already_extracted = set(deterministic_results.keys())
+            
+            # Define what needs LLM extraction (subjective/contextual items)
+            llm_extraction_targets = [
+                'hobbiesAndInterests', 'travelPreferences', 'musicOrMovieTastes', 'sportsAndFitness',
+                'socialCausesOfInterest', 'languagesKnown', 'cuisinePreferences', 'habits',
+                'lifeGoals', 'relocation', 'lifestyle', 'personalityTraits', 'lifestyleCompatibility',
+                'familyValuesAlignment', 'sharedInterests', 'longTermGoals', 'maritalStatus'
+            ]
+            
+            # Only extract what hasn't been deterministically found
+            remaining_targets = [target for target in llm_extraction_targets if target not in already_extracted]
+            
+            if not remaining_targets:
+                return deterministic_results
+            
+            # Create advanced contextual prompt for remaining items
+            prompt = f"""You are an expert matrimonial profile analyzer with deep understanding of Indian matrimonial contexts, cultural nuances, and implicit communication patterns. Extract comprehensive information from the user text and return it as structured JSON.
 
-Text:
-\"\"\"{text}\"\"\"
+CONTEXT UNDERSTANDING:
+- Users often write in casual, conversational tone with implicit meanings
+- Indian matrimonial profiles contain cultural references, family dynamics, and lifestyle indicators
+- Information may be scattered across sentences or implied through context
+- Users may use euphemisms, indirect language, or cultural code words
+- Look for both explicit statements and implicit indicators
 
-Focus on personal traits and partner preferences relevant to marriage profiles.
+TEXT TO ANALYZE:
+"{text}"
 
-CRITICAL: Return ONLY valid JSON in this exact format:
+EXTRACTION TARGETS (extract ONLY these categories if found):
+{', '.join(remaining_targets)}
+
+ADVANCED EXTRACTION GUIDELINES:
+
+1. CONTEXTUAL INTELLIGENCE:
+   - Read between the lines - extract implied information
+   - Understand cultural context (joint family = traditional values, etc.)
+   - Recognize euphemisms and indirect language
+   - Consider the overall tone and communication style
+
+2. CONFIDENCE SCORING (be precise):
+   - 0.95: Direct, explicit statement ("I love reading books")
+   - 0.90: Clear contextual indication ("Bookworm since childhood")
+   - 0.85: Strong implication from context ("English literature graduate" → reading interest)
+   - 0.80: Cultural/contextual clues ("Family-oriented" → family values)
+   - 0.75: Moderate inference from lifestyle descriptions
+   - 0.70: Weak but reasonable inference
+
+CATEGORY-SPECIFIC EXTRACTION PATTERNS:
+
+USER TRAITS:
+- hobbiesAndInterests: Activities, sports, creative pursuits, recreational activities, passions
+- travelPreferences: Travel destinations, trip types, adventure vs leisure, international vs domestic
+- musicOrMovieTastes: Music genres, favorite artists, movie preferences, entertainment choices
+- sportsAndFitness: Physical activities, gym habits, sports played, fitness routines, health consciousness
+- socialCausesOfInterest: Volunteer work, charity involvement, social activism, environmental concerns
+- languagesKnown: Known languages, mother tongue, fluency levels, multilingual abilities
+- cuisinePreferences: Food preferences, cooking interests, restaurant choices, culinary exploration
+- habits: Daily routines, lifestyle patterns, personal habits (positive focus)
+- dietPreferences: Vegetarian/non-veg, dietary restrictions, food philosophy, health-based choices
+- lifeGoals: Career ambitions, personal aspirations, life objectives, future plans
+- relocation: Willingness to move, preferred cities, international openness, settlement preferences
+
+PARTNER PREFERENCES (look for "looking for", "prefer", "want", "seeking"):
+- lifestyle: Traditional vs modern outlook, activity level, social preferences
+- personalityTraits: Character qualities desired (kind, caring, humorous, ambitious, etc.)
+- lifestyleCompatibility: Shared values, similar interests, complementary traits
+- familyValuesAlignment: Family importance, traditional vs modern family views, elder respect
+- sharedInterests: Common hobbies, mutual activities, things to do together
+- longTermGoals: Future planning alignment, career support, life direction compatibility
+- maritalStatus: Previous marriage acceptance, divorce/widow openness, first marriage preference
+
+ADVANCED INFERENCE PATTERNS:
+
+LIFESTYLE INDICATORS:
+- "Fitness enthusiast" → sportsAndFitness
+- "Foodie" → cuisinePreferences
+- "Travel lover" → travelPreferences
+- "Movie buff" → musicOrMovieTastes
+- "Nature lover" → hobbiesAndInterests, socialCausesOfInterest
+
+PERSONALITY INFERENCE:
+- "Family-oriented" → familyValuesAlignment
+- "Independent but family-oriented" → lifestyle balance
+- "Spiritual but modern" → personalityTraits + lifestyle
+- "Career-focused" → lifeGoals
+
+CULTURAL CONTEXT:
+- "Traditional family" → familyValuesAlignment
+- "Liberal outlook" → lifestyle preferences
+- "Values-based person" → personalityTraits
+- "Open to relocating" → relocation
+
+COMPATIBILITY LANGUAGE:
+- "Someone who understands" → personalityTraits
+- "Shared interests" → sharedInterests
+- "Similar values" → lifestyleCompatibility
+- "Future together" → longTermGoals
+
+EXAMPLES OF CONTEXTUAL EXTRACTION:
+
+INPUT: "Love weekend getaways and trying street food. Looking for someone who enjoys simple pleasures and family time."
+
+EXTRACTION:
 {{
-  "tag_name": {{
-    "value": "extracted_value",
-    "confidence": 0.85
-  }}
+    "travelPreferences": {{"value": "weekend getaways", "confidence": 0.90}},
+    "cuisinePreferences": {{"value": "street food, trying new foods", "confidence": 0.85}},
+    "hobbiesAndInterests": {{"value": "weekend trips, food exploration", "confidence": 0.80}},
+    "sharedInterests": {{"value": "simple pleasures", "confidence": 0.85}},
+    "familyValuesAlignment": {{"value": "family time", "confidence": 0.85}}
 }}
 
-Rules:
-1. Use double quotes for all keys and values
-2. Confidence must be a decimal number (0.0 to 1.0)
-3. Values must be strings
-4. No trailing commas
-5. No text outside the JSON object
-6. If no information found, return empty JSON object: {{}}
+PATTERN RECOGNITION FOR INDIRECT INFORMATION:
+- "Fitness freak" → sportsAndFitness: "fitness, gym, health-conscious lifestyle"
+- "Netflix and chill person" → hobbiesAndInterests: "watching movies/series, relaxing at home"
+- "Adventure seeker" → travelPreferences: "adventure travel, exploring new places"
+- "Homebody" → lifestyle: "prefers staying home, indoor activities"
+- "Social butterfly" → personalityTraits: "outgoing, sociable, enjoys social gatherings"
 
-Extract for these categories if found:
-- hobbiesAndInterests, travelPreferences, musicOrMovieTastes, sportsAndFitness
-- socialCausesOfInterest, languagesKnown, cuisinePreferences, habits
-- dietPreferences, lifeGoals, relocation, minAge, maxAge, minHeight
-- maxHeight, minWeight, maxWeight, sex, educationLevel, occupation
-- state, city, religion, caste, lifestyle, personalityTraits
-- lifestyleCompatibility, familyValuesAlignment, sharedInterests
-- longTermGoals, incomeRange, maritalStatus, smokingHabits
-- drinkingHabits, familyType
-"""
+CRITICAL INSTRUCTIONS:
+1. Extract ALL possible information, even if inferred from context
+2. Look for patterns, implications, and cultural references
+3. Consider the overall profile narrative, not just individual sentences
+4. Pay attention to writing style and tone for personality insights
+5. If multiple pieces of information support the same conclusion, increase confidence
+6. Understand the human story behind the text
+
+OUTPUT FORMAT - Return ONLY valid JSON:
+{{
+    "category_name": {{"value": "extracted_value", "confidence": 0.XX}}
+}}"""
+
+            # Use maximum determinism settings
             response = await asyncio.to_thread(
-                    self.openai_client.chat.completions.create,
-                    model="gpt-3.5-turbo",
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.1,
-                    max_tokens=500
-                )
-                
+                self.openai_client.chat.completions.create,
+                model="gpt-3.5-turbo",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1,        # Max determinism
+                max_tokens=800,
+            )
+            
             result_text = response.choices[0].message.content.strip()
-            # print(result_text)
-                # Clean the response text to ensure valid JSON
-            # result_text = self._clean_json_response(result_text)
-            # print("-"*100)
-            # print(result_text)    
+            
             try:
                 llm_data = json.loads(result_text)
             except json.JSONDecodeError as e:
-                    logger.warning(f"Initial JSON parsing failed: {str(e)}. Attempting to fix...")
-                    
-                    # Try multiple cleaning approaches
-                    cleaning_attempts = [
-                        result_text,
-                        self._clean_json_response(result_text),
-                        self._aggressive_json_clean(result_text)
-                    ]
-                    
-                    llm_data = None
-                    for attempt_idx, cleaned_text in enumerate(cleaning_attempts):
-                        try:
-                            llm_data = json.loads(cleaned_text)
-                            logger.info(f"JSON parsing succeeded on attempt {attempt_idx + 1}")
-                            break
-                        except json.JSONDecodeError:
-                            continue
-                    
-                    if llm_data is None:
-                        logger.error(f"All JSON parsing attempts failed. Raw response: {result_text[:300]}")
-                        # Try to extract JSON using regex as last resort
-                        json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', result_text, re.DOTALL)
-                        if json_match:
-                            try:
-                                llm_data = json.loads(self._clean_json_response(json_match.group()))
-                                logger.info("JSON extraction via regex succeeded")
-                            except json.JSONDecodeError:
-                                logger.error("Final JSON extraction attempt failed. Returning empty results.")
-                                return {}
-                        else:
-                            logger.error("No JSON structure found in response. Returning empty results.")
-                            return {}
+                logger.warning(f"JSON parsing failed: {str(e)}. Attempting to fix...")
                 
-                # Validate and convert the response
+                # Try cleaning approaches
+                cleaning_attempts = [
+                    self._clean_json_response(result_text),
+                    self._aggressive_json_clean(result_text)
+                ]
+                
+                llm_data = None
+                for cleaned_text in cleaning_attempts:
+                    try:
+                        llm_data = json.loads(cleaned_text)
+                        break
+                    except json.JSONDecodeError:
+                        continue
+                
+                if llm_data is None:
+                    logger.error("Failed to parse LLM response as JSON")
+                    return deterministic_results
+            
+            # Process LLM results with strict validation
             llm_results = {}
             if isinstance(llm_data, dict):
-                    for tag, data in llm_data.items():
-                        if isinstance(data, dict) and 'value' in data and 'confidence' in data:
+                for tag, data in llm_data.items():
+                    if tag in remaining_targets and isinstance(data, dict):
+                        if 'value' in data and 'confidence' in data:
                             try:
                                 confidence = float(data['confidence'])
-                                if 0.0 <= confidence <= 1.0:
+                                value = str(data['value']).strip()
+                                
+                                # Strict validation
+                                if (0.0 <= confidence <= 1.0 and 
+                                    value and 
+                                    value.lower() not in ['', 'null', 'none', 'n/a', 'not mentioned']):
+                                    
                                     llm_results[tag] = ExtractedEntity(
-                                        value=str(data['value']),
+                                        value=value,
                                         confidence=confidence,
-                                        source='llm'
+                                        source='llm_constrained'
                                     )
-                                else:
-                                    logger.warning(f"Invalid confidence value for {tag}: {confidence}")
-                            except (ValueError, TypeError) as e:
-                                logger.warning(f"Invalid data format for {tag}: {e}")
-                        elif isinstance(data, str):
-                            # Handle simple string responses
-                            llm_results[tag] = ExtractedEntity(
-                                value=data,
-                                confidence=0.8,
-                                source='llm'
-                            )
-                
-            normalized = self.normalize_llm_results(llm_results)
-            return normalized
+                            except (ValueError, TypeError):
+                                continue
+            
+            # Combine deterministic and LLM results, prioritizing deterministic
+            combined_results = deterministic_results.copy()
+            for tag, entity in llm_results.items():
+                if tag not in combined_results:
+                    combined_results[tag] = entity
+            
+            return combined_results
             
         except Exception as e:
             logger.error(f"LLM extraction failed: {str(e)}")
-            return {}
+            return deterministic_results if 'deterministic_results' in locals() else {}
+
 
     def normalize_llm_results(self, llm_results: Dict[str, ExtractedEntity]) -> Dict[str, ExtractedEntity]:
         """Normalize LLM results to match standard tag categories"""
